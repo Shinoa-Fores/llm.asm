@@ -104,6 +104,7 @@ serial_try_getc:
 ; void vga_clear(uint8 attr in dil)
 vga_clear:
     mov     [rel vga_attr], dil
+    call    serial_emit_vga_color
     mov     dword [rel vga_row], 0
     mov     dword [rel vga_col], 0
     mov     dword [rel utf8_rem], 0
@@ -124,6 +125,48 @@ vga_clear:
 ; void vga_set_color(uint8 attr in dil)
 vga_set_color:
     mov     [rel vga_attr], dil
+    call    serial_emit_vga_color
+    ret
+
+; Internal: translate VGA color attribute in dil (low 4 bits) to ANSI escape
+; code on COM1. Preserves rdi, rsi, rcx, rax.
+serial_emit_vga_color:
+    push    rax
+    push    rcx
+    push    rsi
+    push    rdi
+
+    mov     al, 0x1B                    ; ESC
+    call    serial_putc
+    mov     al, '['
+    call    serial_putc
+
+    movzx   ecx, dil
+    test    cl, 0x08                    ; VGA bright/intensity bit (8..15)
+    jnz     .bright
+    mov     al, '0'
+    jmp     .emit_weight
+.bright:
+    mov     al, '1'
+.emit_weight:
+    call    serial_putc
+    mov     al, ';'
+    call    serial_putc
+    mov     al, '3'
+    call    serial_putc
+
+    and     ecx, 0x07                   ; Map VGA 3-bit RGB -> ANSI BGR
+    lea     rsi, [rel vga_to_ansi_fg]
+    mov     al, [rsi + rcx]
+    call    serial_putc
+
+    mov     al, 'm'
+    call    serial_putc
+
+    pop     rdi
+    pop     rsi
+    pop     rcx
+    pop     rax
     ret
 
 ; Internal: update hardware VGA cursor via CRTC 0x3D4/0x3D5
@@ -763,3 +806,10 @@ utf8_rem:       resd 1
 vga_attr:       resb 1
 ps2_shift:      resb 1
 last_was_cr:    resb 1
+
+section .rodata
+; Maps VGA 3-bit foreground color (0=Blk, 1=Blu, 2=Grn, 3=Cyn, 4=Red, 5=Mag, 6=Brn, 7=Wht)
+; to ANSI SGR foreground digit ('0'..'7')
+vga_to_ansi_fg:
+    db '0', '4', '2', '6', '1', '5', '3', '7'
+
